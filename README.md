@@ -48,7 +48,8 @@ Times in the bot's Edit form are UTC (game time). The posts themselves show each
 | Buff text, colours, max hours, booking window | `src/lib/titles.js` |
 | Front-end API calls and sample data | `src/lib/api.js` |
 | Request form / title cards / schedule | `src/components/` |
-| Admin panel and calendar | `src/components/Admin.jsx`, `AdminCalendar.jsx` |
+| Admin panel, calendar and change log | `src/components/Admin.jsx`, `AdminCalendar.jsx`, `AdminLog.jsx` |
+| Change log (server) | `server/log.js` |
 | Colours and layout | `src/styles.css` |
 
-Rules the server enforces: 1 to 2 hour requests, 15-minute start times, up to 30 days ahead, no overlapping requests for a title (a database constraint), 10 submissions per hour per IP, and 8 failed admin logins per 15 minutes per IP. Finished requests older than 90 days are deleted automatically.
+Rules the server enforces: 1 to 2 hour requests, 15-minute start times, up to 30 days ahead, no overlapping requests for a title (a database constraint), 10 submissions per hour per IP, and 8 failed admin logins per 15 minutes per IP. Finished requests and change-log entries older than 90 days are deleted automatically.

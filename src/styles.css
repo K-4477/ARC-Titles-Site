@@ -114,6 +114,13 @@ textarea{min-height:92px;resize:vertical}
 .res-main b{color:var(--c)}
 .res-meta{font-size:.84rem;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
 .live{display:inline-block;font-size:.68rem;font-weight:700;letter-spacing:.08em;background:var(--ok);color:#0c2416;border-radius:4px;padding:1px 6px;margin-left:8px;vertical-align:middle}
+/* admin change log */
+.log-search{flex:1 1 220px;min-width:0;font:inherit;font-size:.84rem;padding:6px 13px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text)}
+.log-tag{display:inline-block;font-size:.7rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:4px;padding:1px 7px;margin-right:4px;vertical-align:1px;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
+.log-tag.created{color:var(--earth);border-color:var(--earth)}
+.log-tag.edited{color:var(--air);border-color:var(--air)}
+.log-tag.cancelled{color:var(--fire);border-color:var(--fire)}
+.log-by{font-style:italic}
 .empty{color:var(--muted);text-align:center;padding:34px;border:1px dashed var(--line);border-radius:var(--radius)}
 
 /* admin */

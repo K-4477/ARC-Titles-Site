@@ -49,6 +49,13 @@ const SAMPLE_ADMIN_PASSWORD = 'admin';
 let nextSampleResId = 1;
 let sampleAdmin = false;
 const apiTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+// Sample-mode change log, newest first, shaped like the server's.
+const sampleLog = [];
+let nextSampleLogId = 1;
+const sampleSnap = (r) => ({ title: r.title_name, username: r.username, start: r.start_time, end: r.end_time, coordinates: r.coordinates || '' });
+function logSample(entry) {
+  sampleLog.unshift({ id: nextSampleLogId++, at: new Date().toISOString(), before: null, after: null, note: '', username: null, ...entry });
+}
 const sampleTitle = (id) => {
   const t = sample.titles.find((x) => String(x.id) === String(id));
   if (!t) throw new Error('Title not found.');
@@ -90,6 +97,8 @@ export async function adminLogout() {
 export async function adminAssign({ titleId, holder, hours }) {
   if (USE_SAMPLE) {
     const t = sampleTitle(titleId);
+    logSample({ action: 'assigned', source: 'admin', actor: 'Admin', title_name: t.name, username: holder,
+      note: `for ${hours} hour${hours === 1 ? '' : 's'}${t.holder ? `, replacing ${t.holder}` : ''}` });
     t.holder = holder;
     t.expires = apiTime(new Date(Date.now() + hours * 3600000));
     t.held_since = apiTime(new Date());
@@ -102,6 +111,7 @@ export async function adminAssign({ titleId, holder, hours }) {
 export async function adminRelease(titleId) {
   if (USE_SAMPLE) {
     const t = sampleTitle(titleId);
+    logSample({ action: 'released', source: 'admin', actor: 'Admin', title_name: t.name, username: t.holder });
     t.holder = null; t.expires = null; t.held_since = null; t.is_permanent = '0';
     return;
   }
@@ -114,6 +124,7 @@ export async function adminSetPermanent(titleId, permanent) {
     if (permanent && !t.holder) throw new Error('Assign a holder first.');
     t.is_permanent = permanent ? '1' : '0';
     if (permanent) t.expires = null;
+    logSample({ action: permanent ? 'made_permanent' : 'made_temporary', source: 'admin', actor: 'Admin', title_name: t.name, username: t.holder });
     return;
   }
   await post({ action: 'admin_set_permanent', title_id: titleId, is_permanent: permanent ? 1 : 0 });
@@ -122,6 +133,11 @@ export async function adminSetPermanent(titleId, permanent) {
 export async function fetchAdminReservations() {
   if (USE_SAMPLE) return sample.reservations.map((r) => ({ ...r }));
   return (await getJson(`${API}?action=admin_get_reservations`)).reservations || [];
+}
+
+export async function fetchAdminLog() {
+  if (USE_SAMPLE) return sampleLog.map((e) => ({ ...e }));
+  return (await getJson(`${API}?action=admin_get_log`)).log || [];
 }
 
 const sampleReservation = (id) => {
@@ -134,10 +150,12 @@ const sampleReservation = (id) => {
 export async function adminUpdateReservation({ id, titleId, titleName, start, hours }) {
   if (USE_SAMPLE) {
     const r = sampleReservation(id);
+    const before = sampleSnap(r);
     r.title_id = String(titleId);
     r.title_name = titleName;
     r.start_time = apiTime(start);
     r.end_time = apiTime(new Date(start.getTime() + hours * 3600000));
+    logSample({ action: 'edited', source: 'admin', actor: 'Admin', title_name: r.title_name, username: r.username, before, after: sampleSnap(r) });
     return;
   }
   await post({ action: 'admin_update_reservation', id, title_id: titleId, start_time: toApi(start), duration: hours });
@@ -145,7 +163,9 @@ export async function adminUpdateReservation({ id, titleId, titleName, start, ho
 
 export async function adminCancelReservation(id) {
   if (USE_SAMPLE) {
-    sample.reservations.splice(sample.reservations.indexOf(sampleReservation(id)), 1);
+    const r = sampleReservation(id);
+    sample.reservations.splice(sample.reservations.indexOf(r), 1);
+    logSample({ action: 'cancelled', source: 'admin', actor: 'Admin', title_name: r.title_name, username: r.username, before: sampleSnap(r) });
     return;
   }
   await post({ action: 'admin_cancel_reservation', id });
@@ -160,6 +180,8 @@ export async function submitRequest(req) {
       start_time: toApi(req.start), end_time: toApi(req.end),
       coordinates: req.coordinates, notes: req.notes
     });
+    const r = sample.reservations.at(-1);
+    logSample({ action: 'created', source: 'website', actor: req.username, title_name: r.title_name, username: r.username, after: sampleSnap(r) });
     return;
   }
   await post({

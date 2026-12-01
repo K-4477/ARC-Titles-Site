@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
 import AdminCalendar from './AdminCalendar.jsx';
+import AdminLog from './AdminLog.jsx';
 import { metaFor, sortTitles, isPermanent } from '../lib/titles.js';
 import { fromApi, hm, shortDate, localZone, tzName } from '../lib/time.js';
 import {
-  USE_SAMPLE, fetchTitles, fetchAdminReservations, adminSession, adminLogin, adminLogout,
+  USE_SAMPLE, fetchTitles, fetchAdminReservations, fetchAdminLog, adminSession, adminLogin, adminLogout,
   adminAssign, adminRelease, adminSetPermanent
 } from '../lib/api.js';
 
@@ -138,6 +139,8 @@ export default function Admin() {
   const [error, setError] = useState('');
   const [reservations, setReservations] = useState([]);
   const [resError, setResError] = useState('');
+  const [log, setLog] = useState([]);
+  const [logError, setLogError] = useState('');
   const [tab, setTab] = useState('titles');
   const [toasts, setToasts] = useState([]);
 
@@ -149,7 +152,7 @@ export default function Admin() {
 
   // Titles and reservations load separately so one failing doesn't hide the other.
   const load = useCallback(async () => {
-    const [t, r] = await Promise.allSettled([fetchTitles(), fetchAdminReservations()]);
+    const [t, r, l] = await Promise.allSettled([fetchTitles(), fetchAdminReservations(), fetchAdminLog()]);
     if (t.status === 'fulfilled') { setTitles(t.value); setError(''); }
     else setError(t.reason?.message || 'Could not load titles.');
     if (r.status === 'fulfilled') {
@@ -157,6 +160,8 @@ export default function Admin() {
         .filter((x) => x.start && x.end));
       setResError('');
     } else setResError(r.reason?.message || 'Could not load requests.');
+    if (l.status === 'fulfilled') { setLog(l.value); setLogError(''); }
+    else setLogError(l.reason?.message || 'Could not load the log.');
   }, []);
 
   useEffect(() => { adminSession().then(setAuthed); }, []);
@@ -183,6 +188,7 @@ export default function Admin() {
     setAuthed(false);
     setTitles([]);
     setReservations([]);
+    setLog([]);
   }
 
   return (
@@ -212,6 +218,8 @@ export default function Admin() {
               className={`chip${tab === 'titles' ? ' on' : ''}`} onClick={() => setTab('titles')}>Titles</button>
             <button type="button" role="tab" aria-selected={tab === 'calendar'}
               className={`chip${tab === 'calendar' ? ' on' : ''}`} onClick={() => setTab('calendar')}>Calendar</button>
+            <button type="button" role="tab" aria-selected={tab === 'log'}
+              className={`chip${tab === 'log' ? ' on' : ''}`} onClick={() => { setTab('log'); load(); }}>Log</button>
           </div>
         )}
 
@@ -219,6 +227,12 @@ export default function Admin() {
           resError
             ? <div className="empty">Couldn't load requests: {resError}</div>
             : <AdminCalendar reservations={reservations} titles={titles} tz={TZ} onAction={onAction} />
+        )}
+
+        {authed && tab === 'log' && (
+          logError
+            ? <div className="empty">Couldn't load the log: {logError}</div>
+            : <AdminLog log={log} tz={TZ} />
         )}
 
         {authed && tab === 'titles' && (

@@ -34,6 +34,22 @@ CREATE INDEX IF NOT EXISTS reservations_end_time_idx ON reservations (end_time);
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS discord_message_id text;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS reminded_at timestamptz;
 
+-- Change log shown on the admin page: who created, edited or cancelled what, and admin title actions.
+-- Entries older than 90 days are deleted automatically.
+CREATE TABLE IF NOT EXISTS change_log (
+  id         bigserial PRIMARY KEY,
+  at         timestamptz NOT NULL DEFAULT now(),
+  action     text NOT NULL,         -- created, edited, cancelled, assigned, released, made_permanent, made_temporary
+  source     text NOT NULL,         -- website, admin, discord
+  actor      text NOT NULL,         -- who did it, as shown in the log
+  title_name text,
+  username   text,                  -- the player the request or title is for
+  before     jsonb,                 -- request details before the change
+  after      jsonb,                 -- request details after the change
+  note       text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS change_log_at_idx ON change_log (at);
+
 -- Used to rate-limit request submissions and admin login attempts per IP.
 CREATE TABLE IF NOT EXISTS rate_limits (
   key text NOT NULL,

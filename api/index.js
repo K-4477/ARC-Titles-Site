@@ -7,6 +7,7 @@ import { db, overLimit, recordHit } from '../server/db.js';
 import { checkPassword, clearedCookie, isAdmin, sessionCookie } from '../server/auth.js';
 import { UserError, bad } from '../server/errors.js';
 import { announceNew, cancelBooking, dbError, syncCancelled, syncEdited, updateBooking } from '../server/bookings.js';
+import { logChange, purgeOldLog, readLog, snapshot } from '../server/log.js';
 import { MAX_DAYS_AHEAD, MAX_HOURS } from '../src/lib/titles.js';
 
 const RETENTION_DAYS = 90;        // finished requests older than this are deleted
@@ -148,8 +149,11 @@ async function submit_request(body, request) {
 
   // Housekeeping instead of a cron job: keeps storage flat. Failure here shouldn't fail the request.
   // The Discord post and reminder never throw either.
+  const booking = { ...row, title_name: title.name };
   await Promise.allSettled([
-    announceNew({ ...row, title_name: title.name }),
+    announceNew(booking),
+    logChange({ action: 'created', source: 'website', actor: username, title: title.name, username, after: snapshot(booking) }),
+    purgeOldLog(),
     sql`DELETE FROM reservations WHERE end_time < now() - make_interval(days => ${RETENTION_DAYS})`,
     sql`DELETE FROM rate_limits WHERE at < now() - interval '1 day'`
   ]);
@@ -186,28 +190,47 @@ async function admin_get_reservations() {
   return { reservations: rows.map((r) => reservationOut(r, true)) };
 }
 
+async function admin_get_log() {
+  await purgeOldLog().catch(() => {});
+  return { log: await readLog() };
+}
+
+const titleBefore = async (titleId) => {
+  const title = (await loadTitles()).find((t) => t.id === titleId);
+  if (!title) bad('That title does not exist.');
+  return title;
+};
+
 async function admin_assign(body) {
   const titleId = intId(body.title_id, 'title');
   const holder = text(body.holder, 40, 'Player name');
   if (!holder) bad('Enter the player to assign.');
-  const seconds = Math.round(hoursBetween(body.duration, 0.25, 720) * 3600);
+  const hours = hoursBetween(body.duration, 0.25, 720);
+  const seconds = Math.round(hours * 3600);
+  const before = await titleBefore(titleId);
   const rows = await db()`
     UPDATE titles
     SET holder = ${holder}, held_since = now(), expires = now() + make_interval(secs => ${seconds}), is_permanent = false
     WHERE id = ${titleId} RETURNING id`;
   if (!rows.length) bad('That title does not exist.');
+  await logChange({
+    action: 'assigned', source: 'admin', actor: 'Admin', title: before.name, username: holder,
+    note: `for ${hours} hour${hours === 1 ? '' : 's'}${before.holder ? `, replacing ${before.holder}` : ''}`
+  });
   return {};
 }
 
 async function admin_release(body) {
   const sql = db();
   const titleId = intId(body.title_id, 'title');
+  const before = await titleBefore(titleId);
   // Clear any admin hold, and end a request that is running right now.
   await sql.transaction([
     sql`UPDATE titles SET holder = NULL, held_since = NULL, expires = NULL, is_permanent = false WHERE id = ${titleId}`,
     sql`UPDATE reservations SET end_time = now()
         WHERE title_id = ${titleId} AND start_time < now() AND end_time > now()`
   ]);
+  await logChange({ action: 'released', source: 'admin', actor: 'Admin', title: before.name, username: before.holder });
   return {};
 }
 
@@ -228,6 +251,11 @@ async function admin_set_permanent(body) {
     // The holder stays, with no end time, until an admin releases or reassigns the title.
     await sql`UPDATE titles SET is_permanent = false WHERE id = ${titleId}`;
   }
+  const title = await titleBefore(titleId);
+  await logChange({
+    action: permanent ? 'made_permanent' : 'made_temporary', source: 'admin', actor: 'Admin',
+    title: title.name, username: title.holder
+  });
   return {};
 }
 
@@ -236,13 +264,24 @@ async function admin_update_reservation(body) {
   const titleId = intId(body.title_id, 'title');
   const start = utcTime(body.start_time);
   const end = new Date(start.getTime() + hoursBetween(body.duration, 0.25, 48) * 3_600_000);
-  await syncEdited(await updateBooking(id, titleId, start, end), 'an admin (website)');
+  const change = await updateBooking(id, titleId, start, end);
+  await Promise.all([
+    syncEdited(change, 'an admin (website)'),
+    logChange({
+      action: 'edited', source: 'admin', actor: 'Admin', title: change.after.title_name, username: change.after.username,
+      before: snapshot(change.before), after: snapshot(change.after)
+    })
+  ]);
   return {};
 }
 
 async function admin_cancel_reservation(body) {
   const id = intId(body.id, 'request');
-  await syncCancelled(await cancelBooking(id), 'An admin (website)');
+  const row = await cancelBooking(id);
+  await Promise.all([
+    syncCancelled(row, 'An admin (website)'),
+    logChange({ action: 'cancelled', source: 'admin', actor: 'Admin', title: row.title_name, username: row.username, before: snapshot(row) })
+  ]);
   return {};
 }
 
@@ -251,7 +290,7 @@ async function admin_cancel_reservation(body) {
 const ACTIONS = {
   GET: {
     public: { get_titles, get_reservations },
-    admin: { admin_session, admin_get_reservations }
+    admin: { admin_session, admin_get_reservations, admin_get_log }
   },
   POST: {
     public: { submit_request, admin_login, admin_logout },

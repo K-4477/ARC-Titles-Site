@@ -5,6 +5,7 @@ import { db } from '../server/db.js';
 import { UserError, bad } from '../server/errors.js';
 import { cancelBooking, loadBooking, syncCancelled, syncEdited, updateBooking } from '../server/bookings.js';
 import { bookingMessage, esc, guardianRole, verifyDiscord } from '../server/discord.js';
+import { logChange, snapshot } from '../server/log.js';
 import { MAX_DAYS_AHEAD, MAX_HOURS } from '../src/lib/titles.js';
 
 // Discord interaction and response types.
@@ -22,6 +23,12 @@ const replaceWith = (content) =>
 const pad = (n) => String(n).padStart(2, '0');
 const unix = (d) => Math.floor(new Date(d).getTime() / 1000);
 const displayName = (i) => i.member?.nick || i.member?.user?.global_name || i.member?.user?.username || 'a Guardian';
+// For the change log: the server nickname plus the account name, which can't be faked by changing a nickname.
+const logActor = (i) => {
+  const account = i.member?.user?.username;
+  const name = displayName(i);
+  return account && account !== name ? `${name} (@${account})` : name;
+};
 
 function isGuardian(i) {
   const role = guardianRole();
@@ -115,7 +122,13 @@ async function saveEdit(i, id) {
   const change = await updateBooking(id, title.id, start, end);
   const editedBy = displayName(i);
   // This form was opened from the post itself, so the reply below updates the post; only the reminder needs syncing.
-  await syncEdited(change, editedBy, { skipPost: true });
+  await Promise.all([
+    syncEdited(change, editedBy, { skipPost: true }),
+    logChange({
+      action: 'edited', source: 'discord', actor: logActor(i), title: change.after.title_name, username: change.after.username,
+      before: snapshot(change.before), after: snapshot(change.after)
+    })
+  ]);
   return respond({ type: UPDATE, data: bookingMessage(change.after, editedBy) });
 }
 
@@ -149,7 +162,10 @@ async function handle(i) {
 
   if (kind === 'cancelok') {
     const row = await cancelBooking(id);
-    await syncCancelled(row, `<@${i.member.user.id}>`);
+    await Promise.all([
+      syncCancelled(row, `<@${i.member.user.id}>`),
+      logChange({ action: 'cancelled', source: 'discord', actor: logActor(i), title: row.title_name, username: row.username, before: snapshot(row) })
+    ]);
     return replaceWith(`Cancelled **${esc(row.title_name)}** for **${esc(row.username)}**.`);
   }
 
